@@ -75,12 +75,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         //默认密码"123456"
         employee.setPassword(DigestUtils.md5DigestAsHex(PasswordConstant.DEFAULT_PASSWORD.getBytes()));
         employee.setStatus(StatusConstant.ENABLE);
-        employee.setUpdateTime(LocalDateTime.now());
-        employee.setCreateTime(LocalDateTime.now());
-
         //
-        employee.setCreateUser(BaseContext.getCurrentId());
-        employee.setUpdateUser(BaseContext.getCurrentId());
 
         employeeMapper.save(employee);
     }
@@ -103,5 +98,21 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = Employee.builder().status(status).id(id).build();
         employeeMapper.startOrStop(employee);
+    }
+
+    @Override
+    public Employee queryById(Long id) {
+        Employee employee = employeeMapper.queryById(id);
+        // 保护用户信息
+        employee.setPassword("****");
+        return employee;
+    }
+
+    @Override
+    public void update(EmployeeDTO employeeDTO) {
+        Employee employee = new Employee();
+        BeanUtils.copyProperties(employeeDTO,employee);
+
+        employeeMapper.update(employee);
     }
 }

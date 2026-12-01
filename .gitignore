@@ -4,3 +4,5 @@
 *.class
 *Test.java
 **/test/
+
+/config/application-dev.yml

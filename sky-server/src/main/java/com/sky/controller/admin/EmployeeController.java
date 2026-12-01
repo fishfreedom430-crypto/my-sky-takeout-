@@ -106,4 +106,31 @@ public class EmployeeController {
         employeeService.startOrStop(status,id);
         return Result.success();
     }
+
+    /**
+     * 通过id查询员工数据
+     * @param id
+     * @return
+     */
+    @GetMapping("/{id}")
+    @ApiOperation("通过id查询员工数据")
+    public Result<Employee> queryById(@PathVariable Long id) {
+        log.info("所查询员工id为{}" , id);
+        Employee employee =  employeeService.queryById(id);
+        return Result.success(employee);
+    }
+
+    /**
+     * 修改员工数据
+     * @param employeeDTO
+     * @return
+     */
+    @PutMapping()
+    @ApiOperation("修改员工数据")
+    public Result update(@RequestBody EmployeeDTO employeeDTO) {
+        log.info("修改信息为： {}",employeeDTO);
+
+        employeeService.update(employeeDTO);
+        return Result.success();
+    }
 }

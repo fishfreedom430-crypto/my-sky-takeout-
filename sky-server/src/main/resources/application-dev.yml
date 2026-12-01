@@ -5,4 +5,18 @@ sky:
     port: 3306
     database: sky_take_out
     username: root
-    password: lj283347
+    password: ${SKY_DB_PASSWORD}
+
+  alioss:
+    endpoint: oss-cn-beijing.aliyuncs.com
+    access-key-id: ${ALIBABA_CLOUD_ACCESS_KEY_ID}
+    access-key-secret: ${ALIBABA_CLOUD_ACCESS_KEY_SECRET}
+    bucket-name: ljie-sky-takeout
+  redis:
+    host: localhost
+    port: 6379
+    password: ${SKY_REDIS_PASSWORD:}
+    database: 10
+  wechat:
+    appid: ${SKY_WECHAT_APPID}
+    secret: ${SKY_WECHAT_SECRET}
