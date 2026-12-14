@@ -65,4 +65,20 @@ public class OrderController {
         log.info("查询订单id为 {}",id);
         return Result.success(orderService.queryById(id));
     }
+
+    @PutMapping("/cancel/{id}")
+    @ApiOperation("取消订单")
+    public Result cancel(@PathVariable Long id){
+        log.info("取消的订单id为: {}",id);
+        orderService.cancel(id);
+        return Result.success();
+    }
+
+    @PostMapping("/repetition/{id}")
+    @ApiOperation("再来一单")
+    public Result repetition(@PathVariable Long id){
+        log.info("订单id为{} 再来一单",id);
+        orderService.repetition(id);
+        return Result.success();
+    }
 }
