@@ -1,5 +1,7 @@
 package com.sky.service.impl;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
@@ -11,8 +13,10 @@ import com.sky.exception.AddressBookBusinessException;
 import com.sky.exception.OrderBusinessException;
 import com.sky.exception.ShoppingCartBusinessException;
 import com.sky.mapper.*;
+import com.sky.properties.AddressProperties;
 import com.sky.result.PageResult;
 import com.sky.service.OrderService;
+import com.sky.utils.HttpClientUtil;
 import com.sky.utils.WeChatPayUtil;
 import com.sky.vo.OrderPaymentVO;
 import com.sky.vo.OrderStatisticsVO;
@@ -27,12 +31,22 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
 @Slf4j
 public class OrderServiceImpl implements OrderService {
+
+    private static final String LOCATION_URL = "https://restapi.amap.com/v3/geocode/geo";
+    private static final String DISTANCE_URL = "https://restapi.amap.com/v3/distance";
+    private static final float MAX_DELIVERY_DISTANCE = 5000f;
+
+    /** 缓存门店经纬度，避免每次下单都重复调用地理编码接口 */
+    private volatile String cachedShopLocation;
+
     @Autowired
     private OrderMapper orderMapper;
 
@@ -50,6 +64,9 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private WeChatPayUtil  weChatPayUtil;
 
+    @Autowired
+    private AddressProperties addressProperties;
+
     @Override
     @Transactional()
     public OrderSubmitVO submit(OrdersSubmitDTO ordersSubmitDTO) {
@@ -62,13 +79,20 @@ public class OrderServiceImpl implements OrderService {
             throw new AddressBookBusinessException(MessageConstant.ADDRESS_BOOK_IS_NULL);
         }
 
-        //购物车为空: 查询当前用户的购物车是否为空
+        // 购物车为空: 查询当前用户的购物车是否为空
         ShoppingCart shoppingCart = new ShoppingCart();
         shoppingCart.setUserId(BaseContext.getCurrentId());
         List<ShoppingCart> list = shoppingCartMapper.list(shoppingCart);
         if (list == null || list.isEmpty()) {
             throw new ShoppingCartBusinessException(MessageConstant.SHOPPING_CART_IS_NULL);
         }
+
+        // 拼接完整收货地址（省+市+区+详细地址）并校验是否超出5公里配送范围
+        String fullAddress = (address.getProvinceName() == null ? "" : address.getProvinceName())
+                + (address.getCityName() == null ? "" : address.getCityName())
+                + (address.getDistrictName() == null ? "" : address.getDistrictName())
+                + (address.getDetail() == null ? "" : address.getDetail());
+        checkOutOfRange(fullAddress);
 
         // 向order表中插入一条数据
         Orders order = new Orders();
@@ -78,10 +102,6 @@ public class OrderServiceImpl implements OrderService {
         order.setNumber(String.valueOf(System.currentTimeMillis()));
         order.setPhone(address.getPhone());
         order.setConsignee(address.getConsignee());
-        String fullAddress = (address.getProvinceName() == null ? "" : address.getProvinceName())
-                + (address.getCityName() == null ? "" : address.getCityName())
-                + (address.getDistrictName() == null ? "" : address.getDistrictName())
-                + (address.getDetail() == null ? "" : address.getDetail());
         order.setAddress(fullAddress);
         order.setUserId(BaseContext.getCurrentId());
         order.setStatus(Orders.PENDING_PAYMENT);
@@ -466,5 +486,87 @@ public class OrderServiceImpl implements OrderService {
         orders.setDeliveryTime(LocalDateTime.now());
 
         orderMapper.update(orders);
+    }
+
+    /**
+     * 校验用户收货地址是否超出配送范围（5公里内）
+     *
+     * @param userAddress 完整收货地址（含省市区）
+     */
+    private void checkOutOfRange(String userAddress) {
+        if (cachedShopLocation == null) {
+            cachedShopLocation = getLocation(addressProperties.getAddress());
+        }
+        String userLocation = getLocation(userAddress);
+        float distance = getDistance(cachedShopLocation, userLocation);
+        if (distance > MAX_DELIVERY_DISTANCE) {
+            throw new OrderBusinessException(MessageConstant.DISTANCE_FAR);
+        }
+    }
+
+    /**
+     * 调用高德地理编码接口，将文本地址解析为经纬度（"经度,纬度"）
+     *
+     * @param addressName
+     * @return
+     */
+    private String getLocation(String addressName) {
+        Map<String, String> map = new HashMap<>();
+        map.put("key", addressProperties.getKey());
+        map.put("address", addressName);
+        map.put("output", "JSON");
+
+        String json = HttpClientUtil.doGet(LOCATION_URL, map);
+        JSONObject jsonObject = JSON.parseObject(json);
+        if (jsonObject == null || !"1".equals(jsonObject.getString("status"))) {
+            log.warn("高德地理编码失败，address={}，响应={}", addressName, json);
+            throw new OrderBusinessException("地址解析失败");
+        }
+
+        JSONArray geocodes = jsonObject.getJSONArray("geocodes");
+        if (geocodes == null || geocodes.isEmpty()) {
+            log.warn("高德地理编码无匹配结果，address={}", addressName);
+            throw new OrderBusinessException("地址解析失败");
+        }
+
+        String location = geocodes.getJSONObject(0).getString("location");
+        if (location == null || location.trim().isEmpty()) {
+            throw new OrderBusinessException("地址解析失败");
+        }
+        return location;
+    }
+
+    /**
+     * 调用高德距离测量接口，计算门店到收货地址的驾车距离（单位：米）
+     *
+     * @param shopLocation 门店经纬度
+     * @param userLocation 用户收货地址经纬度
+     * @return
+     */
+    private float getDistance(String shopLocation, String userLocation) {
+        Map<String, String> map = new HashMap<>();
+        map.put("key", addressProperties.getKey());
+        map.put("origins", shopLocation);
+        map.put("destination", userLocation);
+        // 1：驾车导航距离（0为直线距离，3为步行距离且仅支持5km内）
+        map.put("type", "1");
+
+        String json = HttpClientUtil.doGet(DISTANCE_URL, map);
+        JSONObject jsonObject = JSON.parseObject(json);
+        if (jsonObject == null || !"1".equals(jsonObject.getString("status"))) {
+            log.warn("高德距离计算失败，origins={}，destination={}，响应={}", shopLocation, userLocation, json);
+            throw new OrderBusinessException("距离计算失败");
+        }
+
+        JSONArray results = jsonObject.getJSONArray("results");
+        if (results == null || results.isEmpty()) {
+            throw new OrderBusinessException("距离计算失败");
+        }
+
+        String distance = results.getJSONObject(0).getString("distance");
+        if (distance == null || distance.trim().isEmpty()) {
+            throw new OrderBusinessException("距离计算失败");
+        }
+        return Float.parseFloat(distance);
     }
 }

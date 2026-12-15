@@ -20,3 +20,6 @@ sky:
   wechat:
     appid: ${SKY_WECHAT_APPID}
     secret: ${SKY_WECHAT_SECRET}
+  shop:
+    address: 成都市金牛区二环路北一段111号
+    key: ${SKY_AMAP_KEY}
