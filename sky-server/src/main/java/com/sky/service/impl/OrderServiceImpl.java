@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
+import com.sky.WebSocket.WebSocketServer;
 import com.sky.constant.MessageConstant;
 import com.sky.context.BaseContext;
 import com.sky.dto.*;
@@ -67,6 +68,9 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private AddressProperties addressProperties;
 
+
+    @Autowired
+    private WebSocketServer webSocketServer;
     @Override
     @Transactional()
     public OrderSubmitVO submit(OrdersSubmitDTO ordersSubmitDTO) {
@@ -203,6 +207,15 @@ public class OrderServiceImpl implements OrderService {
                 .build();
 
         orderMapper.update(orders);
+
+        //通过websocket向客户端浏览器推送信息 type orderId content
+        Map map = new HashMap();
+        map.put("type",1); //1表示来电提醒 2表示客户催单
+        map.put("orderId",ordersDB.getId());
+        map.put("content","订单号："+outTradeNo);
+
+        String jsonString = JSON.toJSONString(map);
+        webSocketServer.sendToAllClient(jsonString);
     }
 
     @Override
@@ -568,5 +581,23 @@ public class OrderServiceImpl implements OrderService {
             throw new OrderBusinessException("距离计算失败");
         }
         return Float.parseFloat(distance);
+    }
+
+    @Override
+    public void reminder(Long id) {
+        // 1. 查询订单并校验存在且属于当前用户
+        Orders orderDB = orderMapper.getbyid(id);
+        if (orderDB == null || !BaseContext.getCurrentId().equals(orderDB.getUserId())) {
+            throw new OrderBusinessException(MessageConstant.ORDER_NOT_FOUND);
+        }
+
+        // 2. 通过 WebSocket 向管理端推送催单提醒（type: 1来单提醒 2客户催单）
+        Map<String, Object> map = new HashMap<>();
+        map.put("type", 2);
+        map.put("orderId", orderDB.getId());
+        map.put("content", "订单号：" + orderDB.getNumber());
+
+        String jsonString = JSON.toJSONString(map);
+        webSocketServer.sendToAllClient(jsonString);
     }
 }
